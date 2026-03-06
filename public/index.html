@@ -1,78 +1,184 @@
 <!DOCTYPE html>
 <html lang="es">
+
 <head>
     <meta charset="UTF-8">
     <title>Worker Monitor</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="estilos.css">
 </head>
+
 <body>
 
-<div class="container">
-    <h1>⚙ Worker Monitor</h1>
+    <div class="container">
+        <h1>⚙️ Worker Monitor</h1>
 
-    <h2>Información del Worker</h2>
+        <!-- ── Información del Worker ── -->
+        <h2>Información del Worker</h2>
 
-    <div class="info"><span class="label">ID:</span> <span id="id"></span></div>
-    <div class="info"><span class="label">Puerto:</span> <span id="port"></span></div>
-    <div class="info"><span class="label">URL Pública:</span> <span id="publicUrl"></span></div>
-    <div class="info"><span class="label">Intervalo Heartbeat:</span> <span id="interval"></span></div>
-    <div class="info timestamp"><span class="label">Timestamp:</span> <span id="timestamp"></span></div>
+        <div class="info">
+            <span class="label">ID</span>
+            <span id="id">—</span>
+        </div>
+        <div class="info">
+            <span class="label">Puerto</span>
+            <span id="port">—</span>
+        </div>
+        <div class="info">
+            <span class="label">URL Pública</span>
+            <span id="publicUrl">—</span>
+        </div>
+        <div class="info">
+            <span class="label">Intervalo de Heartbeat</span>
+            <span id="interval">—</span>
+        </div>
+        <div class="info timestamp">
+            <span class="label">Timestamp</span>
+            <span id="timestamp">—</span>
+        </div>
 
-    <h2>Coordinator</h2>
+        <!-- ── Coordinador ── -->
+        <h2>Coordinador</h2>
 
-    <div class="info"><span class="label">URL:</span> <span id="coordUrl"></span></div>
-    <div class="info">
-        <span class="label">Estado:</span>
-        <span id="coordStatus"></span>
+        <div class="info">
+            <span class="label">Actual</span>
+            <span id="coordCurrent">—</span>
+        </div>
+        <div class="info">
+            <span class="label">Estado</span>
+            <span id="coordState">—</span>
+        </div>
+        <div class="info timestamp">
+            <span class="label">Último Heartbeat</span>
+            <span id="lastHeartbeat">—</span>
+        </div>
+
+        <h3>Coordinadores conocidos</h3>
+        <ul id="coordList"></ul>
+
+        <!-- ── Gestión de coordinadores ── -->
+        <h2>Gestión de Coordinadores</h2>
+
+        <div class="controls">
+            <input type="text" id="newCoord" placeholder="https://nuevo.ngrok.io">
+            <button onclick="changeCoordinator()">🔄 Cambiar coordinador</button>
+            <button class="btn-backup" onclick="addBackup()">➕ Agregar backup</button>
+        </div>
+
+        <div class="footer">
+            Actualización automática cada 2 segundos
+        </div>
     </div>
-    <div class="info timestamp">
-        <span class="label">Último Heartbeat:</span>
-        <span id="lastHeartbeat"></span>
-    </div>
 
-    <div class="footer">
-        Actualización automática cada 2 segundos
-    </div>
-</div>
+    <!-- Toast -->
+    <div id="toast"></div>
 
-<script>
-    async function loadStatus() {
-        try {
-            const res = await fetch("/status")
-            const data = await res.json()
-
-            document.getElementById("id").textContent = data.worker.id
-            document.getElementById("port").textContent = data.worker.port
-            document.getElementById("publicUrl").textContent = data.worker.publicUrl
-            document.getElementById("interval").textContent =
-                data.worker.heartbeatInterval + " ms"
-            document.getElementById("timestamp").textContent =
-                new Date(data.worker.timestamp).toLocaleString()
-
-            document.getElementById("coordUrl").textContent = data.coordinator.url
-
-            const statusElement = document.getElementById("coordStatus")
-            statusElement.textContent = data.coordinator.status
-
-            statusElement.className =
-                data.coordinator.status === "Conectado"
-                    ? "connected"
-                    : "error"
-
-            document.getElementById("lastHeartbeat").textContent =
-                data.coordinator.lastHeartbeat
-                    ? new Date(data.coordinator.lastHeartbeat).toLocaleString()
-                    : "N/A"
-
-        } catch {
-            document.body.innerHTML =
-                "<h2 style='color:red;text-align:center;'>Error cargando información</h2>"
+    <script>
+        function showToast(msg) {
+            const t = document.getElementById("toast")
+            t.textContent = msg
+            t.classList.add("show")
+            setTimeout(() => t.classList.remove("show"), 3000)
         }
-    }
 
-    setInterval(loadStatus, 2000)
-    loadStatus()
-</script>
+        function estadoBadge(state) {
+            if (!state) return '<span class="error">Sin coordinador</span>'
+            const s = state.toLowerCase()
+            if (s === "conectado") return `<span class="connected">✅ Conectado</span>`
+            if (s === "failover") return `<span class="failover">⚠️ Failover</span>`
+            if (s === "sin coordinador") return `<span class="error">❌ Sin coordinador</span>`
+            return `<span>${state}</span>`
+        }
+
+        async function loadStatus() {
+            try {
+                const res = await fetch("/status")
+                const data = await res.json()
+
+                document.getElementById("id").textContent = data.worker.id
+                document.getElementById("port").textContent = data.worker.port
+                document.getElementById("publicUrl").textContent = data.worker.publicUrl
+                document.getElementById("interval").textContent = data.worker.heartbeatInterval + " ms"
+                document.getElementById("timestamp").textContent = new Date(data.worker.timestamp).toLocaleString()
+
+                document.getElementById("coordCurrent").textContent = data.coordinator.current || "N/A"
+                document.getElementById("coordState").innerHTML = estadoBadge(data.coordinator.state)
+                document.getElementById("lastHeartbeat").textContent =
+                    data.coordinator.lastHeartbeat
+                        ? new Date(data.coordinator.lastHeartbeat).toLocaleString()
+                        : "N/A"
+
+                const list = document.getElementById("coordList")
+                const current = data.coordinator.current
+                list.innerHTML = ""
+
+                if (data.coordinator.list.length === 0) {
+                    const li = document.createElement("li")
+                    li.textContent = "Sin coordinadores registrados"
+                    list.appendChild(li)
+                } else {
+                    data.coordinator.list.forEach(c => {
+                        const li = document.createElement("li")
+                        li.textContent = c + (c === current ? "  ← actual" : "")
+                        if (c === current) li.classList.add("activo")
+                        list.appendChild(li)
+                    })
+                }
+
+            } catch {
+                document.body.innerHTML =
+                    "<h2 style='color:#ff1493;text-align:center;margin-top:3rem;'>❌ Error cargando información</h2>"
+            }
+        }
+
+        async function changeCoordinator() {
+            const url = document.getElementById("newCoord").value.trim()
+            if (!url) return showToast("⚠️ Ingresa una URL válida")
+
+            try {
+                const res = await fetch("/change-coordinator", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ newCoordinatorUrl: url })
+                })
+                if (res.ok) {
+                    showToast("✅ Coordinador cambiado a: " + url)
+                    document.getElementById("newCoord").value = ""
+                    loadStatus()
+                } else {
+                    showToast("❌ Error al cambiar coordinador")
+                }
+            } catch {
+                showToast("❌ No se pudo conectar")
+            }
+        }
+
+        async function addBackup() {
+            const url = document.getElementById("newCoord").value.trim()
+            if (!url) return showToast("⚠️ Ingresa una URL válida")
+
+            try {
+                const res = await fetch("/add-backup", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ backupUrl: url })
+                })
+                if (res.ok) {
+                    showToast("➕ Backup agregado: " + url)
+                    document.getElementById("newCoord").value = ""
+                    loadStatus()
+                } else {
+                    showToast("❌ Error al agregar backup")
+                }
+            } catch {
+                showToast("❌ No se pudo conectar")
+            }
+        }
+
+        setInterval(loadStatus, 2000)
+        loadStatus()
+    </script>
 
 </body>
+
 </html>
